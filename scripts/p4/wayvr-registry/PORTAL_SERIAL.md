@@ -1,0 +1,2 @@
+# Serial-targeted portal smoke
+Resolve object.serial from the same restricted PipeWire core, require a visible Node with matching portal node ID, request target.object by serial rather than numeric ID, disable fallback/reconnect, quit on registry removal. Three-second observation deadline. Existing legacy capture path unchanged. This does not prove the linked peer identity, eliminate a race before the first registry observation, monitor DBus Closed, or guarantee cleanup. No dynamic IPC exposure. Interactive opt-in PORTAL_SMOKE=1. No new dependencies.
