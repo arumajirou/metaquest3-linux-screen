@@ -49,6 +49,7 @@ start=s.index("/// Trusted, server-local resolver contract.")
 end=s.index("#[derive(Debug, PartialEq, Eq)]",start)
 s=s[:start]+s[end:]
 s=s.replace("pipewire::PipewireCapture","pipewire::{PipewireCapture, PortalRemote}")
+s=s.replace("MainThreadWlxCapture, new_wlx_capture","MainThreadWlxCapture").replace("MainThreadWlxCapture,\n        new_wlx_capture,","MainThreadWlxCapture,")
 s=s.replace("started: Instant,","started: Instant,\n    exited: Arc<std::sync::atomic::AtomicBool>,")
 s=s.replace("        Ok(readiness(","        if self.exited.load(std::sync::atomic::Ordering::Acquire) { anyhow::bail!(\"capture worker exited\"); }\n        Ok(readiness(")
 start=s.index("/// Internal construction only.")
@@ -57,10 +58,18 @@ s=s[:start]+"/// Internal only; caller retains the Portal session. Not reachable
 s=s.replace("resolver: &mut dyn SourceResolver,","remote: &mut PortalRemote<'_>,")
 start=s.index("    let resolved = resolver.resolve_authorized")
 end=s.index("    let backend",start)
-s=s[:start]+"""    let (authorized, exited) = PipewireCapture::checked_portal_remote(
-        name.clone(), remote, requested.node_id, requested.object_serial
-    ).ok_or_else(|| anyhow::anyhow!("portal grant mismatch or consumed FD"))?;
-    let capture = new_wlx_capture!(app.gfx_extras.queue_capture, authorized);
+s=s[:start]+"""    let (capture, exited): (Box<dyn WlxCapture<super::capture::WlxCaptureIn, super::capture::WlxCaptureOut>>, _) =
+        if app.gfx_extras.queue_capture.is_none() {
+            let (authorized, exited) = PipewireCapture::<wlx_capture::frame::WlxFrame>::checked_portal_remote(
+                name.clone(), remote, requested.node_id, requested.object_serial
+            ).ok_or_else(|| anyhow::anyhow!("portal grant mismatch or consumed FD"))?;
+            (Box::new(MainThreadWlxCapture::new(authorized)), exited)
+        } else {
+            let (authorized, exited) = PipewireCapture::<super::capture::WlxCaptureOut>::checked_portal_remote(
+                name.clone(), remote, requested.node_id, requested.object_serial
+            ).ok_or_else(|| anyhow::anyhow!("portal grant mismatch or consumed FD"))?;
+            (Box::new(authorized), exited)
+        };
 """+s[end:]
 s=s.replace("started: Instant::now(),","started: Instant::now(),\n        exited,")
 Path(d).write_text(s)
