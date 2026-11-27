@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+STATE="$HOME/.local/state/vr-platform-p4"
+SRC="$STATE/wayvr-source-audit-20261127-234224-1301016/wayvr"
+REPAIR="$STATE/wayvr-shader-repair-v4-20261128-001818-1419375"
+OLD="$STATE/p4-011b-05b-20261128-004048-1503189/wayvr"
+EXPECTED=a4134030fe30e659773049f3cafe71179f562a6a
+RID="$(date +%Y%m%d-%H%M%S)-$$"
+OUT="$STATE/p4-05b-git-$RID"
+WORK="$OUT/wayvr"
+mkdir -p "$OUT"
+exec 3>&1 4>&2
+finish() {
+  rc=$?; trap - EXIT; set +e
+  printf '%s\n' "$rc" > "$OUT/exitcode.txt"
+  exec 1>&3 2>&4
+  (cd "$OUT"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS; sha256sum -c SHA256SUMS)
+  tail -n 80 "$OUT/run.log"
+  echo "EXIT_CODE=$rc OUT=$OUT"
+  exit "$rc"
+}
+trap finish EXIT
+exec > "$OUT/run.log" 2>&1
+echo "RUN_ID=$RID"
+git -C "$HERE" rev-parse HEAD > "$OUT/manager-commit.txt"
+exec 9> "$STATE/p4-011b-05b-contract.lock"
+flock -n 9 || { echo "BLOCKED: previous registry worker active"; exit 75; }
+[[ "$(git -C "$SRC" rev-parse HEAD)" == "$EXPECTED" ]]
+[[ -z "$(git -C "$SRC" status --porcelain)" ]]
+(cd "$REPAIR"; sha256sum -c binary-SHA256SUMS)
+if [[ -d "$OLD" ]]; then
+  git -C "$OLD" status --short > "$OUT/previous-status.txt"
+fi
+git -C "$SRC" worktree add -b "dev/p4-05b-git-$RID" "$WORK" "$EXPECTED"
+cd "$WORK"
+sha256sum Cargo.lock > "$OUT/cargo-lock.sha256"
+cp "$HERE/dynamic_screen.rs" wayvr-ipc/src/dynamic_screen.rs
+printf '\n pub mod dynamic_screen;\n' >> wayvr-ipc/src/lib.rs
+rustfmt --edition 2024 wayvr-ipc/src/dynamic_screen.rs
+sed -i 's/^ pub mod dynamic_screen;/pub mod dynamic_screen;/' wayvr-ipc/src/lib.rs
+export CARGO_TARGET_DIR="$OUT/target"
+export CUDA_VISIBLE_DEVICES=""
+timeout 900 cargo test --locked --offline -j 8 -p wayvr-ipc --no-default-features --lib
+sha256sum -c "$OUT/cargo-lock.sha256"
+git diff --check
+git status --short > "$OUT/status.txt"
+git diff > "$OUT/tracked.patch"
+git diff --no-index /dev/null wayvr-ipc/src/dynamic_screen.rs > "$OUT/registry.patch" || [[ $? == 1 ]]
+echo 'STATUS=REGISTRY_UNIT_TESTS_PASS (no live IPC or overlay certification)'
