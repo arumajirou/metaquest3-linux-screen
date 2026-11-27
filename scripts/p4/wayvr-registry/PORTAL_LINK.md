@@ -1,0 +1,2 @@
+# Link observation gate
+Requires a visible Link from the selected node to the capture stream node, no visible incoming Link from another source, unchanged observed serial, and no removal event before delivering frame metadata. If restricted remote hides links, test fails closed; do not bypass. Registry visibility cannot prove absence of hidden links; this is observational evidence, not complete authorization certification. DBus Closed and negative runtime cases remain pending. No dynamic IPC exposure. Legacy path unchanged.
