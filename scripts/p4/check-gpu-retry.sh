@@ -18,7 +18,13 @@ finish() {
 trap finish EXIT
 exec > "$OUT/run.log" 2>&1
 git log -1 --oneline
-[[ -z "$(git status --porcelain)" ]]
+trap 'echo "ERROR_LINE=$LINENO ERROR_RC=$?"' ERR
+git status --short
+if [[ -n "$(git status --porcelain)" ]]; then
+    echo "STATUS=BLOCKED_DIRTY_WORKTREE"
+    exit 2
+fi
+echo "GIT_CLEAN=PASS"
 uv run --locked ruff check src/vr_platform/diagnostics.py tests/unit/test_gpu_retry.py
 uv run --locked pytest -q tests/unit/test_gpu_retry.py tests/unit/test_gpu_observation_security.py
 for i in 1 2 3; do
@@ -27,7 +33,9 @@ done
 /usr/bin/python3 - "$OUT" <<'PY'
 import json, sys
 from pathlib import Path
-for path in sorted(Path(sys.argv[1]).glob("doctor-*.json")):
+paths = sorted(Path(sys.argv[1]).glob("doctor-*.json"))
+assert len(paths) == 3
+for path in paths:
     d = json.loads(path.read_text())
     g = d["session"]["gpu_observation"]
     print(path.name, json.dumps(g))
