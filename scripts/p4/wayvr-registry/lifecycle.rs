@@ -1,12 +1,12 @@
 //! Internal lifecycle controller. No external IPC entry point.
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::{Duration, Instant}};
 use wayvr_ipc::dynamic_screen::{Owner, Registry, Request, Response, Screen, Handle, Source, Extent};
 use crate::{state::AppState, windowing::manager::OverlayWindowManager};
 use super::{PendingCapture, Readiness, SourceResolver, register};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase { Pending, Ready([u32; 2]), CleanupPending }
-struct Entry { owner: Owner, screen: Screen, capture: PendingCapture, phase: Phase }
+pub(crate) enum Phase { Pending, Ready([u32; 2]), CleanupPending, CleanupBlocked }
+struct Entry { owner: Owner, screen: Screen, capture: PendingCapture, phase: Phase, attempts: u8, retry_at: Instant }
 #[derive(Default)]
 #[allow(dead_code)]
 pub(crate) struct Lifecycle { registry: Registry, entries: BTreeMap<u64, Entry> }
@@ -25,7 +25,7 @@ impl Lifecycle {
         let capture = register(app, manager, resolver, source, extent, name)?;
         let handle = screen.handle;
         self.registry = staged;
-        self.entries.insert(handle.id, Entry { owner, screen, capture, phase: Phase::Pending });
+        self.entries.insert(handle.id, Entry { owner, screen, capture, phase: Phase::Pending, attempts: 0, retry_at: Instant::now() });
         Ok(handle)
     }
 
@@ -36,7 +36,8 @@ impl Lifecycle {
     }
 
     pub(crate) fn remove(&mut self, owner: Owner, handle: Handle) -> anyhow::Result<()> {
-        self.phase(owner, handle)?;
+        let phase = self.phase(owner, handle)?;
+        anyhow::ensure!(phase != Phase::CleanupBlocked, "cleanup requires operator reconciliation");
         self.entries.get_mut(&handle.id).expect("checked handle").phase = Phase::CleanupPending;
         Ok(())
     }
@@ -62,10 +63,12 @@ impl Lifecycle {
                     }
                 }
             }
-            if e.phase == Phase::CleanupPending {
+            if e.phase == Phase::CleanupPending && Instant::now() >= e.retry_at {
+                e.attempts += 1;
                 let mut staged = self.registry.clone();
                 if staged.apply(e.owner, Request::Remove { handle: e.screen.handle })
                     != Response::Removed(e.screen.handle) {
+                    e.phase = Phase::CleanupBlocked;
                     events.push((e.screen.handle, "registry_cleanup_rejected".into()));
                     continue;
                 }
@@ -75,7 +78,15 @@ impl Lifecycle {
                         removed.push(id);
                         events.push((e.screen.handle, "manager_removed".into()));
                     }
-                    Err(err) => events.push((e.screen.handle, format!("cleanup_pending: {err}"))),
+                    Err(err) => {
+                        if e.attempts >= 5 {
+                            e.phase = Phase::CleanupBlocked;
+                            events.push((e.screen.handle, format!("cleanup_blocked: {err}")));
+                        } else {
+                            e.retry_at = Instant::now() + Duration::from_millis(250);
+                            events.push((e.screen.handle, format!("cleanup_pending: {err}")));
+                        }
+                    },
                 }
             }
         }
