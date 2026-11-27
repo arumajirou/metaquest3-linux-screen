@@ -1,0 +1,2 @@
+# Active capture explicit close
+One interactive selection; run capture, require three metadata frames, close own session through existing CloseJob, require worker exit and record Closed watcher state. External revocation is explicitly NOT_RUN. No assumption that caller-initiated Close must emit Closed. No independent DBus monitor is included yet; no actual overlay activation. Existing unit tests run. No dependency changes.
