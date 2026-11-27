@@ -1,0 +1,2 @@
+# 05C/D isolated transport prototype
+Uses UnixStream::pair, no production listener. Two-second frame deadline, 128 KiB limit, version handshake, session owner injected by trusted caller, latest-request replay, monotonic IDs 1..256, staged registry mock rollback. No SO_PEERCRED, actual backend effects, persistent idempotency, reconnect or production integration. Run run-transport.sh. Tests pending local execution.
