@@ -1,0 +1,2 @@
+# 07/08 internal lifecycle controller
+Registry reservations include pending and cleanup-pending entries. Main-thread tick is not wired yet. Frame metadata readiness is not XR presentation. Removal only confirms manager removal; resource release not certified. Failed removal retains reservation, retries require caller scheduling and bounded policy. Actual source authorization, node reuse protection, resolution mutation, disconnect cleanup and production IPC remain blocked. No runtime calls in this gate. No new dependencies. Run run-lifecycle.sh.
