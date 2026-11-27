@@ -1,0 +1,40 @@
+# Implementation Roadmap
+
+- [ ] T001 Complete version-pinned upstream research.
+- [ ] T002 Initialize official Spec Kit integration.
+- [ ] T003 Establish Python and uv project.
+- [ ] T004 Implement command execution sandbox.
+- [ ] T005 Implement GPU identity discovery.
+- [ ] T006 Implement structured health results.
+- [ ] T007 Implement secret masking.
+- [ ] T008 Implement configuration transactions.
+- [ ] T009 Implement backup and rollback.
+- [ ] T010 Implement WiVRn adapter.
+- [ ] T011 Implement WayVR adapter.
+- [ ] T012 Implement OpenXR adapter.
+- [ ] T013 Implement physical display discovery.
+- [ ] T014 Implement virtual display PoC.
+- [ ] T015 Implement multi-display management.
+- [ ] T016 Implement session lifecycle management.
+- [ ] T017 Implement bounded recovery.
+- [ ] T018 Implement AMD encoder benchmarks.
+- [ ] T019 Implement DMA-BUF comparison.
+- [ ] T020 Implement network benchmarks.
+- [ ] T021 Implement multi-objective evaluation.
+- [ ] T022 Implement Optuna optimization.
+- [ ] T023 Implement input and workspace management.
+- [ ] T024 Verify MR and passthrough support.
+- [ ] T025 Implement CLI and REST API.
+- [ ] T026 Implement Web UI.
+- [ ] T027 Verify VR UI integration.
+- [ ] T028 Implement telemetry and dashboards.
+- [ ] T029 Implement notifications.
+- [ ] T030 Execute isolated fault injection.
+- [ ] T031 Execute hardware E2E tests.
+- [ ] T032 Execute long-duration stability tests.
+- [ ] T033 Execute backup restore tests.
+- [ ] T034 Execute security and secret review.
+- [ ] T035 Execute final local quality gate.
+- [ ] T036 Execute final CI after approval.
+- [ ] T037 Generate verified release artifacts.
+- [ ] T038 Staged production rollout after approval.
