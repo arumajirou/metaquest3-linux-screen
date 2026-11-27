@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import time
 import subprocess  # nosec B404
 import uuid
 from datetime import UTC, datetime
@@ -138,6 +139,11 @@ def _observe_vr_devices(uid: int) -> Result:
     nvidia: set[str] = set()
     permission_errors = 0
     other_errors = 0
+    error_counts: dict[str, int] = {}
+
+    def record_error(stage: str, exc: OSError) -> None:
+        key = f"{stage}:{type(exc).__name__}:{exc.errno}"
+        error_counts[key] = error_counts.get(key, 0) + 1
     unknown_vendors = 0
     processes = 0
 
@@ -150,8 +156,9 @@ def _observe_vr_devices(uid: int) -> Result:
         except PermissionError:
             permission_errors += 1
             continue
-        except OSError:
+        except OSError as exc:
             other_errors += 1
+            record_error("process_scan", exc)
             continue
 
         for fd in descriptors:
@@ -160,8 +167,9 @@ def _observe_vr_devices(uid: int) -> Result:
             except PermissionError:
                 permission_errors += 1
                 continue
-            except OSError:
+            except OSError as exc:
                 other_errors += 1
+                record_error("fd_readlink", exc)
                 continue
 
             if target.parent == Path("/dev/dri"):
@@ -199,6 +207,7 @@ def _observe_vr_devices(uid: int) -> Result:
         "process_count": processes,
         "permission_errors": permission_errors,
         "other_errors": other_errors,
+        "error_counts": error_counts,
         "unknown_vendor_count": unknown_vendors,
         "drm_access": sorted(drm),
         "nvidia_access": sorted(nvidia),
@@ -207,6 +216,24 @@ def _observe_vr_devices(uid: int) -> Result:
         ),
         "reason": (None if complete else "process_or_device_observation_incomplete"),
     }
+
+
+def _observe_vr_devices_with_retry(uid: int) -> Result:
+    """Retain incomplete observations; never retry away a positive finding."""
+    attempts: list[Result] = []
+    for index in range(3):
+        result = _observe_vr_devices(uid)
+        attempts.append(result)
+        if (
+            result["nvidia_device_access_detected"] is True
+            or result["status"] == "OBSERVED"
+            or result["permission_errors"] != 0
+            or result["unknown_vendor_count"] != 0
+        ):
+            break
+        if index < 2:
+            time.sleep(0.25)
+    return {**attempts[-1], "observation_attempts": attempts}
 
 
 def _observe_vr_drm_access(uid: int) -> list[str]:
@@ -340,7 +367,7 @@ def _session() -> Result:
     if flatpak_ps_output is not None:
         flatpak_running = "io.github.wivrn.wivrn" in flatpak_ps_output
 
-    gpu_observation = _observe_vr_devices(uid)
+    gpu_observation = _observe_vr_devices_with_retry(uid)
     drm_access = gpu_observation["drm_access"]
     nvidia_access = gpu_observation["nvidia_access"]
 

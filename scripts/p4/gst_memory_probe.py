@@ -93,6 +93,14 @@ def main():
     try:
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             errors.append("state change failed")
+            while True:
+                message = bus.pop_filtered(Gst.MessageType.ERROR)
+                if message is None:
+                    break
+                error, debug = message.parse_error()
+                errors.append(str(error))
+                if debug:
+                    errors.append(debug)
         else:
             loop.run()
     finally:
