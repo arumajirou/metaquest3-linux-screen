@@ -4,8 +4,8 @@ import json
 import os
 import re
 import stat
-import time
 import subprocess  # nosec B404
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
