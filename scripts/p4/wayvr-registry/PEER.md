@@ -1,0 +1,2 @@
+# 05E isolated peer authentication
+Linux x86_64 SO_PEERCRED, exact server-supplied PID/UID/GID, private temporary named socket tests. Same-process positive and mismatch negative tests, not a cross-user or production authorization certification. Per-connection mock registry; no real overlay, reconnect, peer PID lifecycle policy or WayVR server integration. No new Cargo dependencies. Run run-peer.sh.
