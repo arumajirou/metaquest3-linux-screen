@@ -27,7 +27,7 @@ async fn probe() -> Result<(), Box<dyn std::error::Error>> {
         let start = Instant::now();
         let mut observed = 0;
         while start.elapsed() < Duration::from_secs(15) {
-            if let Some([w,h]) = capture.receive() {
+            if let Some([w,h]) = <PipewireCapture<[u32; 2]> as WlxCapture<(), [u32; 2]>>::receive(&mut capture) {
                 observed += 1;
                 if observed == 1 {
                     println!("FIRST_FRAME_METADATA={}x{} elapsed_ms={}", w,h,start.elapsed().as_millis());
