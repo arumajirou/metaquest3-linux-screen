@@ -1,0 +1,2 @@
+# 06D portal FD prototype
+Single explicitly selected virtual screen, no restore token, one-shot OwnedFd, explicit session close, connect_fd path with no fallback on failure, node.dont-reconnect property. Legacy physical capture unchanged. Not wired to dynamic IPC or Lifecycle; session lifetime must be retained by future caller, revocation and object serial binding not implemented. Node ID race remains; runtime activation blocked. Compile only. No new dependencies. Run run-portal.sh.
