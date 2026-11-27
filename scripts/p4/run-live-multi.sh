@@ -64,6 +64,7 @@ cp scripts/p4/{gst_live_multi_probe.py,live_policy.py,test_live_policy.py} "$OUT
 (cd "$OUT"; /usr/bin/python3 -m unittest -v test_live_policy)
 /usr/bin/python3 scripts/p4/prepare-live-multi.py "$OUT"
 /usr/bin/python3 -m py_compile "$OUT/controller.py" "$OUT/gst_live_multi_probe.py" "$OUT/pattern.py"
+uv run --locked ruff check --select F821,F822,F823 "$OUT/controller.py" "$OUT/pattern.py" "$OUT/gst_live_multi_probe.py"
 bash -n "$OUT/worker.sh"
 cc -std=c11 -O2 -Wall -Wextra -Werror "$OUT/native.c" "$OUT/screencast-protocol.c" $(pkg-config --cflags --libs wayland-client) -o "$OUT/vr-native-display"
 nvidia-smi > "$OUT/nvidia-before.txt"
@@ -81,8 +82,14 @@ cat "$OUT/worker.log"
 (cd "$OUT"; sha256sum -c SHA256SUMS)
 cat "$OUT/final-status.txt"
 nvidia-smi > "$OUT/nvidia-after.txt"
+WORKER_RC="$(cat "$OUT/worker-exitcode.txt")"
+if [[ "$WORKER_RC" != 0 ]]; then
+    for f in "$OUT"/live-*-pattern.log "$OUT"/live-*-probe.log; do
+        [[ ! -f "$f" ]] || { echo "=== $f ==="; tail -n 20 "$f"; }
+    done
+    exit "$WORKER_RC"
+fi
 cat "$OUT/live-selection.json" "$OUT/live-transitions.json"
-[[ "$(cat "$OUT/worker-exitcode.txt")" == 0 ]]
 grep -qx 'STATUS=NATIVE_LIVE_MULTI_STAGES_VERIFIED' "$OUT/final-status.txt"
 echo "STATUS=P4_010H5C_EXPERIMENT_VERIFIED"
 /usr/bin/python3 - "$OUT" <<'PY'

@@ -34,7 +34,11 @@ def concurrent_encode(label, indices, intervals, rates, duration):
             patterns[index] = (proc,path)
         deadline = time.monotonic()+15
         while time.monotonic()<deadline:
-            assert all(p.poll() is None for p,_ in patterns.values())
+            failed=[(idx,proc.returncode,str(path)) for idx,(proc,path) in patterns.items() if proc.poll() is not None]
+            if failed:
+                for idx,rc,path in failed:
+                    print("PATTERN_STARTUP_FAILED",idx,rc,Path(path).read_text()[-4000:],flush=True)
+                raise RuntimeError("pattern startup failed")
             if all('"status": "PATTERN_READY"' in path.read_text() for _,path in patterns.values()):
                 break
             time.sleep(.2)
@@ -208,7 +212,8 @@ text = text.replace("self.frame += 1", """self.frame += 1
 text = text.replace("painter = QPainter(self)", "self.paints += 1\n        painter = QPainter(self)")
 assert text.count("QTimer.singleShot(90000, app.quit)")==1
 text=text.replace("QTimer.singleShot(90000, app.quit)", "QTimer.singleShot(360000, app.quit)")
-text=text.replace("import os\\n","import os\\nfrom pathlib import Path\\n")
+assert text.count("import os\n")==1
+text=text.replace("import os\n","import os\nfrom pathlib import Path\n",1)
 old="QTimer.singleShot(1000, ready)"
 assert text.count(old)==1
 text=text.replace(old, """control = Path(os.environ["VRP_CONTROL"])
