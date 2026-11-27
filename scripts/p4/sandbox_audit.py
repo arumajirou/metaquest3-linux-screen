@@ -28,11 +28,11 @@ def command(out,index,args):
 
 def inspect(trace):
     # Includes annotated FD arguments and SCM_RIGHTS, not just open returns.
-    chars=re.findall(r"(/dev/[^<>]+)<char\\s+(\\d+):(\\d+)>>",trace)
+    chars=re.findall(r"(/dev/[^<>]+)<char\s+(\d+):(\d+)>>",trace)
     devices=sorted({(p,int(a),int(b)) for p,a,b in chars if int(a)==226 or p.startswith("/dev/nvidia")})
     unexpected=[d for d in devices if d!=("/dev/dri/renderD129",226,129)]
     # Refuse unclassified NVIDIA FD annotations, including received FDs.
-    unknown=[line for line in trace.splitlines() if re.search(r"\\d+<(/dev/nvidia|/dev/dri/renderD128|/dev/dri/card1)",line)]
+    unknown=[line for line in trace.splitlines() if re.search(r"\d+<(/dev/nvidia|/dev/dri/renderD128|/dev/dri/card1)",line)]
     return dict(devices=devices,unexpected=unexpected,nvidia_fd_records=len(unknown),
                 scm_rights_records=trace.count("SCM_RIGHTS"),
                 dmabuf_records=trace.lower().count("dmabuf")+trace.lower().count("dma_buf"),
