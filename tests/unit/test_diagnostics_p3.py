@@ -30,14 +30,25 @@ def test_display_parser(monkeypatch) -> None:
             "Output: 1 DP-1 ignored\n enabled\n connected\n Modes: 1:3840x2160@30.00*!"
         ),
     )
-    assert diagnostics.collect("displays")["displays"] == [
-        {"name": "DP-1", "enabled": True, "connected": True, "mode": "3840x2160@30.00"}
-    ]
+    result = diagnostics.collect("displays")
+    display = result["displays"][0]
+    assert display["name"] == "DP-1"
+    assert display["enabled"] is True
+    assert display["connected"] is True
+    assert display["mode"] == "3840x2160@30.00"
+    assert display["resolution"] == "3840x2160"
+    assert display["hz"] == "30.00"
+    assert "scale" in display
+    assert "priority" in display
+    assert "geometry" in display
 
 
 def test_unknown_display(monkeypatch) -> None:
     monkeypatch.setattr(diagnostics, "_command", lambda name: None)
-    assert diagnostics.collect("displays")["status"] == "UNKNOWN"
+    result = diagnostics.collect("displays")
+    assert result["status"] == "UNKNOWN"
+    assert "reason" in result
+    assert isinstance(result["reason"], str)
 
 
 def test_no_hardware_claim(monkeypatch) -> None:

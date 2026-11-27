@@ -14,12 +14,39 @@ from vr_platform.safety import discover_gpus
 Result = dict[str, object]
 SECTIONS = ("doctor", "gpu", "displays", "health", "session", "diagnostics", "audit")
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]|\x1b\(\w")
+
+
+def _strip_ansi(text: str) -> str:
+    """Strip ANSI escape sequences from command output."""
+    return _ANSI_RE.sub("", text)
+
 
 def _command(name: str) -> str | None:
     commands = {
         "displays": ("/usr/bin/kscreen-doctor", "-o"),
         "ipc": ("/usr/bin/ss", "-xlH"),
         "dbus": ("/usr/bin/busctl", "--user", "list", "--no-pager"),
+        "dbus_namehasowner": (
+            "/usr/bin/busctl",
+            "--user",
+            "call",
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            "s",
+            "io.github.wivrn.Server",
+        ),
+        "flatpak_info": (
+            "/usr/bin/flatpak",
+            "info",
+            "io.github.wivrn.wivrn",
+        ),
+        "flatpak_ps": (
+            "/usr/bin/flatpak",
+            "ps",
+        ),
     }
     if name not in commands:
         raise ValueError("unknown probe")
@@ -28,24 +55,202 @@ def _command(name: str) -> str | None:
             commands[name],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=15,
             check=False,
-            env={**os.environ, "LC_ALL": "C"},
+            env={**os.environ, "LC_ALL": "C.UTF-8"},
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return result.stdout if result.returncode == 0 else None
+    if result.returncode != 0:
+        return None
+    return _strip_ansi(result.stdout)
+
+
+def _resolve_pci_drm(pci_slot: str) -> str | None:
+    """Resolve DRM nodes using PCI identity."""
+    root = Path("/sys/class/drm")
+
+    for pattern in ("renderD*", "card*"):
+        for entry in sorted(root.glob(pattern)):
+            if not re.fullmatch(r"(renderD|card)\d+", entry.name):
+                continue
+            try:
+                target = (entry / "device").resolve(strict=True)
+                if target.name == pci_slot:
+                    return entry.name
+            except (OSError, RuntimeError):
+                continue
+
+    root = Path("/dev/dri/by-path")
+
+    for kind in ("render", "card"):
+        link = root / f"pci-{pci_slot}-{kind}"
+        try:
+            target = link.resolve(strict=True)
+            if target.parent == Path("/dev/dri") and re.fullmatch(
+                r"(renderD|card)\d+", target.name
+            ):
+                return target.name
+        except (OSError, RuntimeError):
+            continue
+
+    return None
+
+
+def _is_vr_process(comm: str) -> bool:
+    """Check if a process name belongs to WiVRn or WayVR."""
+    comm = comm.lower()
+    return comm.startswith("wivrn") or comm.startswith("wayvr") or comm == "apprun"
+
+
+def _verified_vr_process(proc: Path, uid: int) -> bool:
+    if proc.stat().st_uid != uid:
+        return False
+
+    comm = (proc / "comm").read_text().strip().lower()
+
+    if comm == "wivrn-server" or comm.startswith("wayvr"):
+        return True
+
+    if comm != "apprun":
+        return False
+
+    executable = (proc / "exe").readlink()
+    return executable.name.lower() == "wayvr"
+
+
+def _drm_vendor(node: str) -> str | None:
+    if not re.fullmatch(r"(renderD|card)\d+", node):
+        return None
+    try:
+        return (
+            (Path("/sys/class/drm") / node / "device/vendor")
+            .read_text()
+            .strip()
+            .lower()
+        )
+    except OSError:
+        return None
+
+
+def _observe_vr_devices(uid: int) -> Result:
+    drm: set[str] = set()
+    nvidia: set[str] = set()
+    permission_errors = 0
+    other_errors = 0
+    unknown_vendors = 0
+    processes = 0
+
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if not _verified_vr_process(proc, uid):
+                continue
+            processes += 1
+            descriptors = list((proc / "fd").iterdir())
+        except PermissionError:
+            permission_errors += 1
+            continue
+        except OSError:
+            other_errors += 1
+            continue
+
+        for fd in descriptors:
+            try:
+                target = fd.readlink()
+            except PermissionError:
+                permission_errors += 1
+                continue
+            except OSError:
+                other_errors += 1
+                continue
+
+            if target.parent == Path("/dev/dri"):
+                if not re.fullmatch(r"(renderD|card)\d+", target.name):
+                    continue
+
+                drm.add(target.name)
+                vendor = _drm_vendor(target.name)
+
+                if vendor == "0x10de":
+                    nvidia.add(target.name)
+                elif vendor is None:
+                    unknown_vendors += 1
+
+            elif re.fullmatch(
+                r"/dev/nvidia(?:\d+|ctl|-uvm|-uvm-tools|-modeset)",
+                str(target),
+            ):
+                nvidia.add(target.name)
+
+    complete = (
+        processes > 0
+        and permission_errors == 0
+        and other_errors == 0
+        and unknown_vendors == 0
+    )
+
+    status = "OBSERVED" if complete else "PARTIAL"
+
+    if processes == 0:
+        status = "UNKNOWN"
+
+    return {
+        "status": status,
+        "process_count": processes,
+        "permission_errors": permission_errors,
+        "other_errors": other_errors,
+        "unknown_vendor_count": unknown_vendors,
+        "drm_access": sorted(drm),
+        "nvidia_access": sorted(nvidia),
+        "nvidia_device_access_detected": (
+            True if nvidia else False if complete else None
+        ),
+        "reason": (None if complete else "process_or_device_observation_incomplete"),
+    }
+
+
+def _observe_vr_drm_access(uid: int) -> list[str]:
+    result = _observe_vr_devices(uid)
+    values = result.get("drm_access")
+    return [str(value) for value in values] if isinstance(values, list) else []
+
+
+def _observe_vr_nvidia_access(uid: int) -> list[str]:
+    result = _observe_vr_devices(uid)
+    values = result.get("nvidia_access")
+    return [str(value) for value in values] if isinstance(values, list) else []
+
+
+def _check_maps_library(pid_dir: Path, library_path: str) -> bool:
+    """Verify a library is mapped in /proc/PID/maps (read-only check)."""
+    maps_file = pid_dir / "maps"
+    try:
+        content = maps_file.read_text()
+        lib_name = Path(library_path).name
+        return lib_name in content
+    except OSError:
+        return False
 
 
 def _gpu() -> Result:
     try:
         devices = discover_gpus()
     except OSError:
-        return {"status": "UNKNOWN", "devices": []}
+        return {
+            "status": "UNKNOWN",
+            "reason": "GPU discovery failed: OSError during sysfs scan",
+            "devices": [],
+        }
     return {
         "status": "OBSERVED",
         "devices": [
-            {"pci": g.pci, "vendor": g.vendor, "role": g.role} for g in devices
+            {
+                "pci": g.pci,
+                "vendor": g.vendor,
+                "role": g.role,
+                "drm_card": _resolve_pci_drm(g.pci),
+            }
+            for g in devices
         ],
         "active_gpu_separation_verified": False,
     }
@@ -54,7 +259,11 @@ def _gpu() -> Result:
 def _displays() -> Result:
     output = _command("displays")
     if output is None:
-        return {"status": "UNKNOWN", "displays": []}
+        return {
+            "status": "UNKNOWN",
+            "reason": "kscreen-doctor unavailable or returned non-zero",
+            "displays": [],
+        }
     screens: list[Result] = []
     for line in output.splitlines():
         match = re.match(r"^Output:\s+\d+\s+([A-Za-z0-9_.-]+)", line)
@@ -65,30 +274,89 @@ def _displays() -> Result:
             if value in ("enabled", "connected"):
                 screens[-1][value] = True
             elif value.startswith("Modes:"):
-                mode = re.search(r"(\d+x\d+@\d+(?:\.\d+)?)\*", value)
-                if mode:
-                    screens[-1]["mode"] = mode[1]
-    return {"status": "OBSERVED" if screens else "UNKNOWN", "displays": screens}
+                mode_match = re.search(r"(\d+x\d+)@(\d+(?:\.\d+)?)\*", value)
+                if mode_match:
+                    screens[-1]["resolution"] = mode_match[1]
+                    screens[-1]["hz"] = mode_match[2]
+                    screens[-1]["mode"] = f"{mode_match[1]}@{mode_match[2]}"
+            elif value.startswith("Scale:"):
+                screens[-1]["scale"] = value.split(":", 1)[1].strip()
+            elif value.lower().startswith("priority"):
+                screens[-1]["priority"] = value.split(None, 1)[1].strip()
+            elif value.startswith("Geometry:"):
+                screens[-1]["geometry"] = value.split(":", 1)[1].strip()
+    for s in screens:
+        s.setdefault("scale", None)
+        s.setdefault("priority", None)
+        s.setdefault("geometry", None)
+    if screens:
+        return {"status": "OBSERVED", "displays": screens}
+    return {
+        "status": "UNKNOWN",
+        "reason": "no outputs detected by kscreen-doctor",
+        "displays": [],
+    }
 
 
 def _session() -> Result:
+    uid = os.getuid()
     names: set[str] = set()
+    vr_pids: list[Path] = []
     for path in Path("/proc").glob("[0-9]*/comm"):
         try:
-            if path.stat().st_uid == os.getuid():
-                names.add(path.read_text().strip().lower())
+            if path.stat().st_uid == uid:
+                comm = path.read_text().strip().lower()
+                names.add(comm)
+                if _is_vr_process(comm):
+                    vr_pids.append(path.parent)
         except OSError:
             continue
-    dbus = _command("dbus")
+
+    dbus_namehasowner_output = _command("dbus_namehasowner")
+    dbus_name_seen: bool | None = None
+    dbus_owner_present: bool | None = None
+    if dbus_namehasowner_output is not None:
+        raw = dbus_namehasowner_output.strip()
+        if raw == "b true":
+            dbus_name_seen = True
+            dbus_owner_present = True
+        elif raw == "b false":
+            dbus_name_seen = False
+            dbus_owner_present = False
+        else:
+            dbus_name_seen = None
+            dbus_owner_present = None
+
+    wivrn_flatpak_version: str | None = None
+    flatpak_output = _command("flatpak_info")
+    if flatpak_output is not None:
+        for line in flatpak_output.splitlines():
+            if line.strip().startswith("Version:"):
+                wivrn_flatpak_version = line.strip().split(":", 1)[1].strip()
+                break
+
+    flatpak_running: bool | None = None
+    flatpak_ps_output = _command("flatpak_ps")
+    if flatpak_ps_output is not None:
+        flatpak_running = "io.github.wivrn.wivrn" in flatpak_ps_output
+
+    gpu_observation = _observe_vr_devices(uid)
+    drm_access = gpu_observation["drm_access"]
+    nvidia_access = gpu_observation["nvidia_access"]
+
     return {
         "status": "OBSERVED",
-        "wivrn_process_seen": "wivrn-server" in names,
-        "wayvr_process_seen": any(n.startswith("wayvr") for n in names),
-        "dbus_name_seen": None
-        if dbus is None
-        else any(
-            line.split()[:1] == ["io.github.wivrn.Server"] for line in dbus.splitlines()
+        "wivrn_process_seen": any(n.startswith("wivrn") for n in names),
+        "wayvr_process_seen": any(
+            n.startswith("wayvr") or n == "apprun" for n in names
         ),
+        "dbus_name_seen": dbus_name_seen,
+        "dbus_owner_present": dbus_owner_present,
+        "wivrn_flatpak_version": wivrn_flatpak_version,
+        "flatpak_running": flatpak_running,
+        "drm_access": drm_access,
+        "nvidia_access": nvidia_access,
+        "gpu_observation": gpu_observation,
         "headset_connected": None,
         "session_running": None,
     }
@@ -101,28 +369,59 @@ def _health() -> Result:
         present = stat.S_ISSOCK(sock.lstat().st_mode)
     except OSError:
         present = False
+
     listeners = _command("ipc")
-    listening = (
-        None
-        if listeners is None
-        else any(
+    listening: bool | None = None
+    if listeners is not None:
+        listening = any(
             "LISTEN" in line.split() and str(sock) in line.split()
             for line in listeners.splitlines()
         )
-    )
+
     manifest = Path.home() / ".config/openxr/1/active_runtime.json"
     valid = False
+    library_path: str | None = None
+    manifest_dir: Path | None = None
     try:
-        data = json.loads(manifest.read_text())
-        library = data["runtime"]["library_path"]
-        valid = isinstance(library, str) and bool(library)
+        resolved_manifest = manifest.resolve(strict=True)
+        manifest_dir = resolved_manifest.parent
+        data = json.loads(resolved_manifest.read_text())
+        raw_lib_path = data["runtime"]["library_path"]
+        if not isinstance(raw_lib_path, str) or not raw_lib_path:
+            raise ValueError("empty library_path")
+        if os.path.isabs(raw_lib_path):
+            library_path = raw_lib_path
+        else:
+            library_path = str(manifest_dir / raw_lib_path)
+        valid = True
     except (OSError, ValueError, KeyError, TypeError):
         pass
+
+    library_exists = False
+    if library_path:
+        library_exists = Path(library_path).is_file()
+
+    library_maps_readonly: bool | None = None
+    if library_path and library_exists:
+        for pid_dir in Path("/proc").glob("[0-9]*"):
+            try:
+                pid_dir.stat()
+            except OSError:
+                continue
+            if _check_maps_library(pid_dir, library_path):
+                library_maps_readonly = True
+                break
+        else:
+            library_maps_readonly = False
+
     return {
         "status": "OBSERVED",
         "ipc_socket": present,
         "ipc_listening": listening,
         "runtime_manifest_parsed": valid,
+        "runtime_library_path": library_path,
+        "runtime_library_exists": library_exists,
+        "runtime_library_maps_readonly": library_maps_readonly,
         "runtime_load_verified": False,
         "hardware_verified": False,
     }
@@ -143,6 +442,8 @@ def _audit_path(*, create: bool = False) -> Path:
 
 
 def _audit(section: str, run_id: str) -> None:
+    """Structured audit log: only run_id, section, time.
+    No raw stdout/stderr or credentials are logged."""
     event = {
         "run_id": run_id,
         "section": section,
