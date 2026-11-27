@@ -65,7 +65,12 @@ s=s[:start]+"""    let (authorized, exited) = PipewireCapture::checked_portal_re
 s=s.replace("started: Instant::now(),","started: Instant::now(),\n        exited,")
 Path(d).write_text(s)
 l="wayvr/src/overlays/screen/dynamic_lifecycle.rs"
-s=Path(l).read_text().replace("SourceResolver, ","").replace("SourceResolver,","")
+s=Path(l).read_text()
+import re
+# Match only the imported identifier, including rustfmt's multiline form.
+s,n=re.subn(r"(?m)(^use super::dynamic::\{[^}]*?)\bSourceResolver,\s*",r"\1",s)
+if n!=1: raise RuntimeError("unexpected lifecycle import")
+if s.count("resolver: &mut dyn SourceResolver,")!=1: raise RuntimeError("unexpected lifecycle parameter")
 s=s.replace("use std::","use wlx_capture::pipewire::PortalRemote;\nuse std::",1)
 s=s.replace("resolver: &mut dyn SourceResolver,","remote: &mut PortalRemote<'_>,")
 s=s.replace("register(app, manager, resolver, source, extent, name)","register(app, manager, remote, source, extent, name)")
